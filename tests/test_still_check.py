@@ -60,6 +60,12 @@ class Motion(Base):
         r = self.measure(self.make("local.mp4", g))
         self.assertEqual(r["seconds"]["small"], 4, r["per_second"])
 
+    def test_blink_matching_the_sample_period_is_seen(self):
+        # 12 frames at 30 fps = 0.4 s, the same as the longer comparison lag
+        g = BASE.format(d=4) + ",drawbox=x=300:y=300:w=120:h=120:color=white:t=fill:enable='lt(mod(n,12),6)'"
+        r = self.measure(self.make("blink.mp4", g))
+        self.assertEqual(r["seconds"]["still"], 0, r["per_second"])
+
     def test_pan_is_wide(self):
         r = self.measure(self.make("pan.mp4", "testsrc2=s=1080x960:r=30:d=4,crop=540:960:x='t*100':y=0"))
         self.assertEqual(r["seconds"]["wide"], 4, r["per_second"])

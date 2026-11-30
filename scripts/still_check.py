@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """still_check.py - measure the seconds of a video in which (almost) nothing on screen changes.
 
-Samples the video 5 times a second at a small size and compares each sample with the one 0.4 s before it.
+Samples the video 5 times a second at a small size and compares each sample with the two before it (0.2 s and 0.4 s).
 For every second it reports:
   changed  share of pixels that changed by more than --pixel-delta (largest value in that second)
   area     share of a 6x8 grid of cells with a visible change (small = local life, large = camera move or cut)
@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as C  # noqa: E402
 
 FPS = 5          # samples per second
-LAG = 2          # compare with the sample 2 steps (0.4 s) earlier
+LAG = 2          # compare with each of the 2 samples before (one lag alone misses a blink with that period)
 W, H = 108, 192  # analysis size (aspect does not matter: only differences are measured)
 GRID_X, GRID_Y = 6, 8
 CELL_MIN = 0.02  # share of a cell's pixels that must change for the cell to count
@@ -129,7 +129,7 @@ def analyse(np, stream, pixel_delta, still, wide_area):
         luma_all.append(float(luma.mean()))
         warm_all.append(float(f[..., 0].mean() - f[..., 2].mean()))
         if len(prev) == LAG:
-            mask = np.abs(f - prev[0]).max(axis=2) > pixel_delta
+            mask = np.logical_or.reduce([np.abs(f - p).max(axis=2) > pixel_delta for p in prev])
             share = float(mask.mean())
             row["changed"] = share if row["changed"] is None else max(row["changed"], share)
             row["area"] = max(row["area"], grid_area(np, mask))
