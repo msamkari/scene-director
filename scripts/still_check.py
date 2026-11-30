@@ -8,6 +8,7 @@ For every second it reports:
   state    still  (changed < --still), small (changed, area < --wide-area), wide (area >= --wide-area),
            flat   (one plain colour and nothing changes: reported apart, not counted as still)
 It also reports how much the mean brightness and the warmth (red minus blue) vary over the whole video.
+Brightness and warmth are frame averages, so content changes move them as much as lighting does.
 These are measurements, not a verdict on quality.
 
 Usage

@@ -3,7 +3,7 @@
 Local draft (not published). One Claude Code skill with two jobs:
 
 1. A direction plan per scene: light, ambient life, camera, one big moment, progress indicator, ending in the same world.
-2. `scripts/still_check.py`: which seconds of a rendered video are still, and how much the overall light varies.
+2. `scripts/still_check.py`: which seconds of a rendered video are still, and how much the average brightness and warmth of the frame vary (content changes count, not only lighting).
 
 Needs Python 3.8+, numpy and ffmpeg on PATH. The script reads the video and writes nothing.
 

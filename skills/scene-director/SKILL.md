@@ -39,7 +39,7 @@ Read the result:
 - `still runs`: seconds where almost no pixel changed. Look at those times; a short hold for reading text can be intended.
 - `small` seconds: something local moves. `wide` seconds: much of the frame changed (camera move, transition or cut; the tool cannot tell which).
 - `flat`: one plain colour on screen.
-- `brightness range` and `warmth range`: how much the overall light varies over the video. A small number means the overall light barely changes; it cannot see a local light such as one lamp.
+- `brightness range` and `warmth range`: how much the average brightness and warmth of the whole frame vary. A small number means they barely change. A large number does not prove the lighting changes: a big sign, a transition or an end card moves them too. It cannot see a local light such as one lamp.
 
 Options: `--still` (0.005), `--pixel-delta` (12), `--wide-area` (0.5), `--fail-above SECONDS` (exit code 2 when the longest still run is longer), `--format json`, `--timeout` (600 s).
 
