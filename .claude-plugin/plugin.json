@@ -1,0 +1,8 @@
+{
+  "name": "scene-director",
+  "version": "0.1.0",
+  "description": "Plan the direction of each scene in a short video (light, ambient motion, camera, one big moment) and measure the seconds of a rendered video where nothing moves. Needs python, numpy and ffmpeg.",
+  "license": "MIT",
+  "keywords": ["video", "motion-design", "storyboard", "ffmpeg", "reels"],
+  "author": { "name": "Mohammad Samkari", "url": "https://github.com/msamkari" }
+}
