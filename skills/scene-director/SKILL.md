@@ -36,7 +36,7 @@ Run (the script path exactly in this form, no quotes around it; the `--` before 
 python ${CLAUDE_PLUGIN_ROOT}/scripts/still_check.py --per-second -- '<video file>'
 
 Read the result:
-- `still runs`: seconds where almost no pixel changed. Look at those times; a short hold for reading text can be intended.
+- `still runs`: seconds where almost no pixel changed. Look at those times; a short hold for reading text can be intended. A single still second between moving ones is usually a normal hold: list it, do not call it a problem, and let the user judge longer runs.
 - `small` seconds: something local moves. `wide` seconds: much of the frame changed (camera move, transition or cut; the tool cannot tell which).
 - `flat`: one plain colour on screen.
 - `brightness range` and `warmth range`: how much the average brightness and warmth of the whole frame vary. A small number means they barely change. A large number does not prove the lighting changes: a big sign, a transition or an end card moves them too. It cannot see a local light such as one lamp.
