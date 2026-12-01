@@ -9,7 +9,8 @@ For every second it reports:
   state    still  (changed < --still), small (changed, area < --wide-area), wide (area >= --wide-area),
            flat   (almost no contrast in any colour channel and nothing changes: reported apart, not counted as still)
 A still or flat run is listed when it covers at least one whole still or flat second; its start and end are then
-measured sample by sample (to about 0.1 s). --fail-above applies to the longest of either.
+measured sample by sample (usually to about 0.1 s). --fail-above applies to the longest of either; the two kinds
+are not added together. Exit 2 is a finding only with the `still_check: longest ... run` line on stderr.
 It also reports how much the mean brightness and the warmth (red minus blue) vary over the whole video.
 Brightness and warmth are frame averages, so content changes move them as much as lighting does.
 These are measurements, not a verdict on quality.
@@ -62,6 +63,12 @@ def kill_tree(proc):
         pass
 
 
+def ffmpeg_env():
+    """The environment without ffmpeg's logging variables: FFREPORT makes it write a log file."""
+    return {k: v for k, v in os.environ.items()
+            if k.upper() != "FFREPORT" and not k.upper().startswith("AV_LOG_")}
+
+
 def frames(np, ffmpeg, video, timeout, notes):
     """Yield RGB frames (H, W, 3) at FPS. Raises ToolError on ffmpeg failure.
 
@@ -74,7 +81,8 @@ def frames(np, ffmpeg, video, timeout, notes):
         group = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
     else:
         group = {"start_new_session": True}
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, **group)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                            env=ffmpeg_env(), **group)
     errbuf, timed_out = [], []
 
     def drain():
@@ -109,7 +117,7 @@ def frames(np, ffmpeg, video, timeout, notes):
         t_err.join(timeout=5)
     msg = errbuf[0].decode("utf-8", "replace").strip() if errbuf else ""
     if timed_out:
-        raise C.ToolError("ffmpeg ran longer than --timeout %s s and was stopped" % timeout)
+        raise C.ToolError("the measurement took longer than --timeout %s s and ffmpeg was stopped" % timeout)
     if proc.returncode != 0:
         code = proc.returncode - (1 << 32) if proc.returncode >= (1 << 31) else proc.returncode  # Windows
         raise C.ToolError("ffmpeg failed (exit %s): %s" % (code, C.one_line(msg, 400) or "no message"))
@@ -194,8 +202,8 @@ def runs_of(rows, quiet, held, flats):
         start = i
         while start > last_end and i - start < LAGS[-1] and held[start] and flats[start - 1] == flat:
             start -= 1
-        last_end = j + 1
         if any(i <= first and j >= last for first, last in anchors):
+            last_end = j + 1   # only a listed run blocks the next walk-back; a dropped fragment must not
             found["flat" if flat else "still"].append([round(start / float(FPS), 1), round((j + 1) / float(FPS), 1)])
         i = j + 1
     return found
@@ -210,7 +218,7 @@ def build_parser():
     p.add_argument("--wide-area", type=C.finite_float, default=0.5, help="grid share from which a change is wide (default 0.5)")
     p.add_argument("--fail-above", type=C.finite_float, default=None, help="exit 2 when the longest still or flat run exceeds this many seconds")
     p.add_argument("--per-second", action="store_true", help="print one line per second")
-    p.add_argument("--timeout", type=C.finite_float, default=600.0, help="kill ffmpeg after this many seconds (default 600)")
+    p.add_argument("--timeout", type=C.finite_float, default=600.0, help="stop if the whole measurement takes longer (seconds, default 600)")
     p.add_argument("--format", choices=("text", "json"), default="text")
     return p
 

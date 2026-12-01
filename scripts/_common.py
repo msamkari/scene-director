@@ -191,7 +191,9 @@ def ffmpeg_version(path):
 _LOCAL_DEVICE_PREFIX = re.compile(r"^\\\\\?\\[A-Za-z]:\\")   # local extended-length path, drive form
 
 
-_PROTOCOL = re.compile(r"^(?:file|https?|ftp|rtmp|rtsp|concat|data|pipe|tcp|udp|subfile|crypto|cache|async|fd):", re.I)
+# anything://, plus ffmpeg's protocol names with a bare colon (a general "word:" would swallow "a.mp4:stream")
+_PROTOCOL = re.compile(r"^(?:[a-z][a-z0-9+.-]+://|(?:file|https?|ftps?|sftp|rtmps?|rtsp|rtp|srtp?|concatf?|data|pipe|"
+                       r"tcp|udp|udplite|tls|unix|subfile|crypto|cache|async|fd|hls|md5|tee|ipfs|ipns|gophers?):)", re.I)
 
 
 def _unc_like(path):
@@ -207,7 +209,8 @@ def reject_network_path(path, what):
 
     The local extended-length form (double backslash, question mark, backslash, drive letter) is allowed.
     """
-    if os.name == "nt" and os.path.abspath(path).startswith("\\\\.\\"):
+    nt_object = path.replace("/", "\\").startswith("\\??\\")   # NT object path
+    if os.name == "nt" and (nt_object or os.path.abspath(path).startswith("\\\\.\\")):
         raise ToolError("%s is a device name or device path, which is refused: %s" % (what, path))
     if path.startswith("//") or _unc_like(path) or _unc_like(os.path.abspath(path)):
         raise ToolError("%s is a network (UNC) path, which is refused: copy the file to a local folder first (%s)"

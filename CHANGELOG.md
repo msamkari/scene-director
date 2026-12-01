@@ -16,3 +16,8 @@
 - Change: `--fail-above` counts flat runs as well as still runs (a faint dark freeze passed the gate); JSON has `longest_flat`.
 - Known limits: the skill command fails when the plugin path contains a space.
 - Known limits: a very small mover (about 24 px on a 540x960 frame) and a slow colour shift read as still (the shift still shows in the warmth range).
+- Fix (second break round): a one or two frame glitch inside a freeze made the next run start up to 0.4 s late.
+- Fix: `FFREPORT` / `AV_LOG_*` in the environment made ffmpeg write a log file and could raise a false damage warning; they are no longer passed on.
+- Fix: the `--timeout` message names the whole measurement, not ffmpeg.
+- Fix: more protocol strings and the NT object path are refused with the right reason.
+- Known limits (open): still and flat runs are not joined; freezes up to about 2.4 s can go unlisted; low-bitrate small files can read as motion; python's own exit 2 on a wrong script path.

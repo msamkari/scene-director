@@ -275,5 +275,49 @@ class BreakRound1(Base):
         self.assertFalse(os.path.exists(os.path.join(copy, "__pycache__")))
 
 
+class BreakRound2(Base):
+    """Regressions for the second break round (R2 numbers as in its report)."""
+
+    def test_r2_4_glitch_does_not_delay_the_next_run(self):
+        # frozen 1.0-6.0 s with one different frame at 2.0 s: the second part is 3.97 s long
+        g = ("testsrc2=s=540x960:r=30:d=7,loop=loop=149:size=1:start=30,trim=end_frame=210,setpts=N/30/TB,"
+             "drawbox=x=0:y=0:w=540:h=400:color=white:t=fill:enable='eq(n,60)'")
+        v = self.make("glitch.mp4", g)
+        r = self.measure(v)
+        self.assertAlmostEqual(r["longest_still"], 3.97, delta=0.12, msg=r["still_runs"])
+        code, _, err = self.run_tool("--fail-above", "3.8", "--", v)
+        self.assertEqual(code, 2, err)
+        self.assertIn("still_check: longest still run", err)   # the line the docs tell a gate to require
+
+    def test_r2_7_ffreport_writes_nothing(self):
+        v = self.make("rep.mp4", BASE.format(d=1))
+        cwd = os.path.join(self.dir, "report cwd")
+        os.makedirs(cwd)
+        p = subprocess.run([sys.executable, "-X", "utf8", SCRIPT, "--", v], cwd=cwd, env=dict(os.environ, FFREPORT="1"),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=180)
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual(os.listdir(cwd), [])
+
+    def test_r2_8_timeout_message_names_the_measurement(self):
+        v = os.path.join(self.dir, "long.mp4")
+        subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x568:r=30:d=120",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", v],
+                       check=True, stdin=subprocess.DEVNULL)
+        code, _, err = self.run_tool("--timeout", "1", "--", v)
+        self.assertEqual(code, 1, err)
+        self.assertIn("measurement took longer than --timeout", err)
+
+    @unittest.skipUnless(os.name == "nt", "Windows wording")
+    def test_r2_9_refusal_reasons(self):
+        for arg in ("hls:x.m3u8", "srt://example.invalid:9", "concatf:list.mp4", "gopher://example.invalid/x"):
+            code, _, err = self.run_tool("--", arg)
+            self.assertEqual(code, 1)
+            self.assertIn("URL or protocol", err, arg)
+        bs = chr(92)
+        code, _, err = self.run_tool("--", bs + "??" + bs + "C:" + bs + "x.mp4")
+        self.assertEqual(code, 1)
+        self.assertIn("device", err)
+
+
 if __name__ == "__main__":
     unittest.main()
