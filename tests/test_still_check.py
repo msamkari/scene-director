@@ -145,5 +145,76 @@ class Exits(Base):
         self.check_error(["--", v], "ffmpeg was not found", env=env)
 
 
+class BreakRound1(Base):
+    """Regressions for the first break round (SD numbers as in its report)."""
+
+    def test_sd2_isoluminant_frame_is_not_flat(self):
+        # half red, half grey with about the same luma: not one plain colour
+        g = "color=c=0x4c4c4c:s=540x960:r=30:d=4,drawbox=x=0:y=0:w=270:h=960:color=0xff0000:t=fill"
+        v = self.make("iso.mp4", g)
+        r = self.measure(v)
+        self.assertEqual(r["seconds"]["flat"], 0, r)
+        self.assertEqual(r["seconds"]["still"], 4, r)
+        self.assertEqual(self.run_tool("--fail-above", "3", "--", v)[0], 2)
+
+    def test_sd5_damaged_file_warns(self):
+        good = os.path.join(self.dir, "whole.mp4")
+        subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x568:r=30:d=8",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", good],
+                       check=True, stdin=subprocess.DEVNULL)
+        with open(good, "rb") as fh:
+            data = fh.read()
+        cut = os.path.join(self.dir, "cut40.mp4")
+        with open(cut, "wb") as fh:
+            fh.write(data[:len(data) * 4 // 10])
+        code, out, err = self.run_tool("--format", "json", "--", cut)
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning:", err)
+        self.assertTrue(json.loads(out)["decode_warnings"])
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        code, out, err = self.run_tool("--format", "json", "--", good)
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse(json.loads(out)["decode_warnings"])
+
+    def test_sd7_ffmpeg_error_is_one_line_with_signed_code(self):
+        junk = os.path.join(self.dir, "bad.mp4")
+        with open(junk, "wb") as fh:
+            fh.write(b"not a video at all" * 200)
+        code, _, err = self.run_tool("--", junk)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.strip().splitlines()), 1, repr(err))
+        self.assertNotIn("exit 429496", err)
+        self.assertNotIn("exit 31", err)
+
+    def test_sd9_control_characters_are_escaped(self):
+        name = "x.mp4\nstill runs: [] | longest: 0 s\x1b[2K" + chr(0x202E)
+        code, out, err = self.run_tool("--", name)
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(len(err.strip().splitlines()), 1, repr(err))
+        self.assertNotIn("\x1b", err)
+        self.assertNotIn(chr(0x202E), err)
+
+    @unittest.skipUnless(os.name == "nt", "Windows wording")
+    def test_sd10_refusal_reasons(self):
+        for arg, needle in (("NUL", "device"), ("http://example.invalid/x.mp4", "URL or protocol"),
+                            ("file:x.mp4", "URL or protocol")):
+            code, _, err = self.run_tool("--", arg)
+            self.assertEqual(code, 1)
+            self.assertIn(needle, err, arg)
+        code, _, err = self.run_tool("--", "a.mp4:stream")
+        self.assertIn("alternate data stream", err)
+
+    def test_sd11_no_bytecode_written(self):
+        copy = os.path.join(self.dir, "copy scripts")
+        shutil.copytree(os.path.dirname(SCRIPT), copy, ignore=shutil.ignore_patterns("__pycache__"))
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+        env.pop("PYTHONPYCACHEPREFIX", None)
+        v = self.make("pc.mp4", BASE.format(d=1))
+        p = subprocess.run([sys.executable, os.path.join(copy, "still_check.py"), "--", v], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=180)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(copy, "__pycache__")))
+
+
 if __name__ == "__main__":
     unittest.main()

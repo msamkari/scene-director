@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 import uuid
 
 # Windows: do not search the current folder for programs (a planted ffmpeg.exe / ffmpeg.bat).
@@ -48,9 +49,18 @@ def safe_flush_stdout():
     return True
 
 
+def one_line(text, limit=2000):
+    """Text that is safe to echo: whitespace runs become one space; control, format (bidi, zero-width) and
+    other unprintable characters are written as escapes, so a file name cannot forge extra output lines."""
+    out = []
+    for ch in " ".join(str(text).split()):
+        out.append(ascii(ch)[1:-1] if unicodedata.category(ch)[0] == "C" else ch)
+    return "".join(out)[:limit]
+
+
 def fail(message, code=EXIT_ERROR):
     try:
-        sys.stderr.write("scene-director: %s\n" % message)
+        sys.stderr.write("scene-director: %s\n" % one_line(message))
         sys.stderr.flush()
     except (OSError, ValueError):
         pass
@@ -165,6 +175,9 @@ def ffmpeg_version(path):
 _LOCAL_DEVICE_PREFIX = re.compile(r"^\\\\\?\\[A-Za-z]:\\")   # local extended-length path, drive form
 
 
+_PROTOCOL = re.compile(r"^(?:file|https?|ftp|rtmp|rtsp|concat|data|pipe|tcp|udp|subfile|crypto|cache|async|fd):", re.I)
+
+
 def _unc_like(path):
     """True if a path is a network (UNC) or device path once '/' is read as '\' (Windows treats both alike)."""
     norm = path.replace("/", "\\") if os.name == "nt" else path
@@ -178,6 +191,8 @@ def reject_network_path(path, what):
 
     The local extended-length form (double backslash, question mark, backslash, drive letter) is allowed.
     """
+    if os.name == "nt" and os.path.abspath(path).startswith("\\\\.\\"):
+        raise ToolError("%s is a device name or device path, which is refused: %s" % (what, path))
     if path.startswith("//") or _unc_like(path) or _unc_like(os.path.abspath(path)):
         raise ToolError("%s is a network (UNC) path, which is refused: copy the file to a local folder first (%s)"
                         % (what, path))
@@ -241,6 +256,8 @@ def existing_file(path, what="input"):
     """
     if not path or "\x00" in path:
         raise ToolError("%s path is empty or invalid" % what)
+    if os.name == "nt" and _PROTOCOL.match(path):
+        raise ToolError("%s looks like a URL or protocol, which is refused: give a local file path (%s)" % (what, path))
     reject_unsafe_path(path, what)
     full = os.path.abspath(path)
     if not os.path.exists(full):

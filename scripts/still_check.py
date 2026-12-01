@@ -6,7 +6,7 @@ For every second it reports:
   changed  share of pixels that changed by more than --pixel-delta (largest value in that second)
   area     share of a 6x8 grid of cells with a visible change (small = local life, large = camera move or cut)
   state    still  (changed < --still), small (changed, area < --wide-area), wide (area >= --wide-area),
-           flat   (one plain colour and nothing changes: reported apart, not counted as still)
+           flat   (almost no contrast in any colour channel and nothing changes: reported apart, not counted as still)
 It also reports how much the mean brightness and the warmth (red minus blue) vary over the whole video.
 Brightness and warmth are frame averages, so content changes move them as much as lighting does.
 These are measurements, not a verdict on quality.
@@ -15,7 +15,8 @@ Usage
   still_check.py [options] VIDEO
 
 Exit codes: 0 ran (and is within --fail-above, if given), 2 the longest still run exceeds --fail-above,
-1 tool error. Needs: numpy and ffmpeg on PATH. Reads the video, writes nothing.
+1 tool error. A `warning:` line on stderr means ffmpeg reported decode errors and the numbers may cover only
+part of the file. Needs: numpy and ffmpeg on PATH. Reads the video, writes nothing.
 """
 import argparse
 import collections
@@ -26,6 +27,7 @@ import subprocess
 import sys
 import threading
 
+sys.dont_write_bytecode = True  # "writes nothing": no __pycache__ in the plugin folder
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as C  # noqa: E402
 
@@ -34,7 +36,7 @@ LAG = 2          # compare with each of the 2 samples before (one lag alone miss
 W, H = 108, 192  # analysis size (aspect does not matter: only differences are measured)
 GRID_X, GRID_Y = 6, 8
 CELL_MIN = 0.02  # share of a cell's pixels that must change for the cell to count
-FLAT_STD = 3.0   # luma standard deviation below which a frame is one plain colour
+FLAT_STD = 3.0   # a frame is flat when every colour channel's standard deviation is below this
 # common video containers only, so a list / playlist text file renamed to .mp4 is refused by ffmpeg itself
 FORMAT_WHITELIST = ("mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,flv,mpeg,ogg,asf,gif,apng,"
                     "m4v,h264,hevc,mpegvideo,ivf,nut,mxf,dv")
@@ -57,8 +59,11 @@ def kill_tree(proc):
         pass
 
 
-def frames(np, ffmpeg, video, timeout):
-    """Yield RGB frames (H, W, 3) at FPS. Raises ToolError on ffmpeg failure."""
+def frames(np, ffmpeg, video, timeout, notes):
+    """Yield RGB frames (H, W, 3) at FPS. Raises ToolError on ffmpeg failure.
+
+    Errors ffmpeg printed although it finished with exit 0 are appended to notes.
+    """
     cmd = [ffmpeg, "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-format_whitelist", FORMAT_WHITELIST,
            "-i", video, "-an", "-sn", "-vf", "fps=%d,scale=%d:%d:flags=area" % (FPS, W, H),
            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
@@ -103,9 +108,12 @@ def frames(np, ffmpeg, video, timeout):
     if timed_out:
         raise C.ToolError("ffmpeg ran longer than --timeout %s s and was stopped" % timeout)
     if proc.returncode != 0:
-        raise C.ToolError("ffmpeg failed (exit %s): %s" % (proc.returncode, msg[:400] or "no message"))
+        code = proc.returncode - (1 << 32) if proc.returncode >= (1 << 31) else proc.returncode  # Windows
+        raise C.ToolError("ffmpeg failed (exit %s): %s" % (code, C.one_line(msg, 400) or "no message"))
     if count == 0:
-        raise C.ToolError("no frames were decoded from the video%s" % (": " + msg[:400] if msg else ""))
+        raise C.ToolError("no frames were decoded from the video%s" % (": " + C.one_line(msg, 400) if msg else ""))
+    if msg:
+        notes.append(C.one_line(msg, 300))
 
 
 def grid_area(np, mask):
@@ -126,7 +134,7 @@ def analyse(np, stream, pixel_delta, still, wide_area):
         f = rgb.astype(np.float32)
         luma = f @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
         row = secs.setdefault((n - 1) // FPS, {"changed": None, "area": 0.0, "flat": True})
-        row["flat"] = row["flat"] and float(luma.std()) < FLAT_STD
+        row["flat"] = row["flat"] and float(f.std(axis=(0, 1)).max()) < FLAT_STD
         luma_all.append(float(luma.mean()))
         warm_all.append(float(f[..., 0].mean() - f[..., 2].mean()))
         if len(prev) == LAG:
@@ -195,7 +203,8 @@ def main():
     video = C.existing_file(a.video, "video")
     if os.path.splitext(video)[1].lower() in PLAYLIST_EXTS:
         raise C.ToolError("a playlist or list file is not a video: %s" % a.video)
-    rows, duration, luma, warm = analyse(np, frames(np, ffmpeg, video, a.timeout),
+    notes = []
+    rows, duration, luma, warm = analyse(np, frames(np, ffmpeg, video, a.timeout, notes),
                                          a.pixel_delta, a.still, a.wide_area)
     still_runs = runs_of(rows, "still")
     flat_runs = runs_of(rows, "flat")
@@ -207,7 +216,11 @@ def main():
 
     result = {"duration": round(duration, 1), "seconds": counts, "still_runs": still_runs,
               "longest_still": longest, "flat_runs": flat_runs,
-              "brightness_range": spread(luma), "warmth_range": spread(warm)}
+              "brightness_range": spread(luma), "warmth_range": spread(warm),
+              "decode_warnings": notes[0] if notes else None}
+    if notes:
+        sys.stderr.write("still_check: warning: ffmpeg reported errors, so the file may be damaged or cut short and "
+                         "the numbers may cover only part of it. ffmpeg says: %s\n" % notes[0])
     if a.format == "json":
         if a.per_second:
             result["per_second"] = rows

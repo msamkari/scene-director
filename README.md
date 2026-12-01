@@ -9,7 +9,17 @@ Needs Python 3.8+, numpy and ffmpeg on PATH. The script reads the video and writ
 
     python scripts/still_check.py --per-second -- video.mp4
 
-Limits: it measures pixel change, not quality; strong grain can look like motion; very slow drift can look still.
+Limits:
+
+- It measures pixel change, not quality. Strong grain can look like motion; very slow drifts, very small movers and very faint changes can look still.
+- Samples are 0.2 s apart: a blink that repeats every 0.2 s (or a divisor of it) and a 1-2 frame flash can be missed.
+- Runs are counted in whole one-second slots: a freeze can be reported up to about 1 s shorter than it is, so `--fail-above N` can pass a freeze of almost N+1 s. A last partial second counts as one in the second counts.
+- A frozen frame with very low contrast (for example a faint dark scene) is reported `flat`, not still, and `--fail-above` ignores it.
+- A damaged file that ffmpeg can partly decode exits 0 with a `warning:` line. A file cut without any decode error is not detected.
+- With several video streams, ffmpeg picks one and the output does not say which.
+- The skill calls `python` (not `python3`) and does not take a file name containing a single quote.
+- ffmpeg is refused when it sits in the current folder or below it, so a run from the home folder or a drive root fails if ffmpeg is installed under it (winget, scoop): run from the project folder.
+
 The layer checklist is a heuristic from a small sample, not a tested rule.
 
 Tests: `python tests/test_still_check.py`
