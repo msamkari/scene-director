@@ -19,7 +19,7 @@ Limits:
 - With several video streams, ffmpeg picks one and the output does not say which.
 - The skill's command fails when the plugin's own install path contains a space (seen live: the quoted retry needs a manual approval).
 - The skill calls `python` (not `python3`) and does not take a file name containing a single quote.
-- ffmpeg is refused when it sits in the current folder or below it, so a run from the home folder or a drive root fails if ffmpeg is installed under it (winget, scoop): run from the project folder.
+- ffmpeg is refused when it sits in the current folder or below it. The "below it" part is not applied from the home folder, a folder above it or a drive root, so per-user installs (winget, scoop) work there; an ffmpeg that PATH already points to below one of those folders is trusted.
 
 The layer checklist is a heuristic from a small sample, not a tested rule.
 

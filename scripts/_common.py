@@ -103,13 +103,29 @@ def need_module(name):
                         % (name, type(exc).__name__, exc, hint))
 
 
+def _above_projects(here):
+    """True for the home folder, any folder above it, and a drive or filesystem root: not a project folder."""
+    if os.path.dirname(here) == here:
+        return True
+    home = os.path.expanduser("~")
+    if not os.path.isabs(home):   # home unknown: keep the strict rule
+        return False
+    home = os.path.normcase(os.path.realpath(home))
+    return home == here or home.startswith(here.rstrip(os.sep) + os.sep)
+
+
 def _in_cwd(path):
-    """True if the file is in the current folder or anywhere below it (real paths, links followed)."""
+    """True if the file is in the current folder, or anywhere below it (real paths, links followed).
+
+    "Below" is not applied from the home folder, a folder above it or a root: per-user installs
+    (winget, scoop) live there.
+    """
     here = os.path.normcase(os.path.realpath(os.getcwd()))
+    broad = _above_projects(here)
     for cand in (os.path.abspath(path), os.path.realpath(path)):
         target = os.path.normcase(os.path.realpath(os.path.dirname(cand)))
         try:
-            if os.path.commonpath([target, here]) == here:
+            if target == here or (not broad and os.path.commonpath([target, here]) == here):
                 return True
         except ValueError:   # different drives
             pass

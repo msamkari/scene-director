@@ -204,6 +204,39 @@ class BreakRound1(Base):
         code, _, err = self.run_tool("--", "a.mp4:stream")
         self.assertIn("alternate data stream", err)
 
+    def test_sd8_ffmpeg_below_home_runs_from_home(self):
+        # a per-user install (winget, scoop) sits below the home folder; running from there must work
+        video = self.make("home.mp4", BASE.format(d=1))
+        home = os.path.dirname(os.path.dirname(os.path.abspath(FF)))
+        env = dict(os.environ, HOME=home, USERPROFILE=home)
+        for cwd in (home, os.path.dirname(home)):
+            p = subprocess.run([sys.executable, "-X", "utf8", SCRIPT, "--", video], cwd=cwd, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=180)
+            self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_sd8_planted_ffmpeg_still_refused(self):
+        # dummy files only: a refused program is never started
+        home = os.path.join(self.dir, "fake home")
+        name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+        in_project = os.path.join(home, "project", "bin")
+        in_home = os.path.join(home, "tools")
+        for folder in (in_project, in_home):
+            os.makedirs(folder)
+            with open(os.path.join(folder, name), "wb") as fh:
+                fh.write(b"x")
+            os.chmod(os.path.join(folder, name), 0o755)
+        video = os.path.join(home, "v.mp4")
+        open(video, "wb").close()
+        # (PATH entry, current folder): below a project folder; and the current folder itself
+        for entry, cwd in ((in_project, os.path.dirname(in_project)), (in_home, in_home), (home, home)):
+            if entry == home:
+                shutil.copy(os.path.join(in_home, name), os.path.join(home, name))
+            env = dict(os.environ, PATH=entry, HOME=home, USERPROFILE=home)
+            p = subprocess.run([sys.executable, "-X", "utf8", SCRIPT, "--", video], cwd=cwd, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
+            self.assertEqual(p.returncode, 1, (entry, p.stderr))
+            self.assertIn(b"current folder", p.stderr)
+
     def test_sd11_no_bytecode_written(self):
         copy = os.path.join(self.dir, "copy scripts")
         shutil.copytree(os.path.dirname(SCRIPT), copy, ignore=shutil.ignore_patterns("__pycache__"))
