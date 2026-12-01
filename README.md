@@ -14,7 +14,7 @@ Limits:
 - It measures pixel change, not quality. Strong grain can look like motion; very slow drifts, very small movers and very faint changes can look still.
 - The video is read at 30 samples a second: a single-frame flash in a 60 fps video can be missed.
 - A still or flat run is listed only when it covers a whole still or flat second, so a freeze of up to about 2.4 s can go unlisted, depending on where it falls. Edges are usually within 0.1 s, but a slow pan just before a freeze can add up to 0.4 s. A last partial second counts as one.
-- Still and flat are also listed together as `frozen runs`, which is what `--fail-above` reads, so a freeze that moves between the two (a slow fade into a black hold) is one run. Any change, even for one sample, still ends a run.
+- Still and flat are also listed together as `frozen runs`, which is what `--fail-above` reads, so a freeze that moves between the two (a very slow fade into a black hold; a quicker fade counts as motion) is one run. Any change, even for one sample, still ends a run. In an encoded file a slow fade can step, so one freeze may show as two runs that touch, each counted on its own by `--fail-above`.
 - On small or low-bitrate files, keyframe pulses and grain can read as motion. A gap in the timestamps reads as a still run.
 - `--timeout` (600 s) covers the whole measurement; about 10x real time was seen on a small video, so very long videos need more.
 - Exit 2 is a finding only with the stderr line `still_check: longest ... run`; python also exits 2 when it cannot open the script.

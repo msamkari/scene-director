@@ -21,4 +21,5 @@
 - Fix: the `--timeout` message names the whole measurement, not ffmpeg.
 - Fix: more protocol strings and the NT object path are refused with the right reason.
 - Change: still and flat samples of one unbroken freeze are also reported joined (`frozen runs`; JSON `frozen_runs`, `longest_frozen`) and `--fail-above` reads the longest of these. Before, such a freeze was split into shorter runs, or none, and passed the gate.
+- Docs (third break round): which fades join a frozen run, the word in the exit-2 line, and that an encoded slow fade can show as two touching runs.
 - Known limits (open): freezes up to about 2.4 s can go unlisted; low-bitrate small files can read as motion; python's own exit 2 on a wrong script path.
