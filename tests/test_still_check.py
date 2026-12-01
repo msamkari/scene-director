@@ -74,7 +74,10 @@ class Motion(Base):
         g = (BASE.format(d=6) + "[b];color=c=white:s=80x80:r=30:d=6[s];"
              "[b][s]overlay=x='if(lt(t,3),100,100+(t-3)*90)':y=620:shortest=1")
         r = self.measure(self.make("half.mp4", g))
-        self.assertEqual(r["still_runs"], [[0, 3]], r["per_second"])
+        self.assertEqual(len(r["still_runs"]), 1, r["still_runs"])
+        self.assertEqual(r["still_runs"][0][0], 0)
+        self.assertAlmostEqual(r["still_runs"][0][1], 3.0, delta=0.25)   # the box starts slowly
+        self.assertEqual([x["state"] for x in r["per_second"]][:4], ["still", "still", "still", "small"])
 
     def test_hard_cut_is_one_wide_second(self):
         g = ("color=c=0x202020:s=540x960:r=30:d=2,drawbox=x=0:y=0:w=270:h=960:color=white:t=fill[a];"
@@ -236,6 +239,29 @@ class BreakRound1(Base):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
             self.assertEqual(p.returncode, 1, (entry, p.stderr))
             self.assertIn(b"current folder", p.stderr)
+
+    def test_sd1_fast_blink_and_single_frame_flash_are_seen(self):
+        for name, enable in (("blink6.mp4", "lt(mod(n,6),3)"), ("flash.mp4", "eq(mod(n,6),1)")):
+            g = BASE.format(d=4) + ",drawbox=x=300:y=300:w=120:h=120:color=white:t=fill:enable='%s'" % enable
+            r = self.measure(self.make(name, g))
+            self.assertEqual(r["seconds"]["still"], 0, (name, r["per_second"]))
+            self.assertEqual(r["longest_still"], 0, (name, r))
+
+    def test_sd3_freeze_length_is_not_cut_to_whole_seconds(self):
+        # moving, frozen from frame 105 for 117 more frames (3.9 s), moving again
+        v = self.make("freeze39.mp4", "testsrc2=s=540x960:r=30:d=10,loop=loop=117:size=1:start=105")
+        r = self.measure(v)
+        self.assertAlmostEqual(r["longest_still"], 3.9, delta=0.15, msg=r["still_runs"])
+        self.assertEqual(self.run_tool("--fail-above", "3", "--", v)[0], 2)
+
+    def test_sd2_faint_dark_freeze_fails_the_gate(self):
+        g = ("color=c=0x101418:s=540x960:r=30:d=6,drawbox=x=60:y=120:w=200:h=300:color=0x181c20:t=fill,"
+             "drawbox=x=300:y=500:w=180:h=260:color=0x0c1014:t=fill")
+        v = self.make("dark.mp4", g)
+        r = self.measure(v)
+        self.assertEqual(r["seconds"]["flat"], 6, r)
+        self.assertEqual(r["longest_flat"], 6.0, r)
+        self.assertEqual(self.run_tool("--fail-above", "3", "--", v)[0], 2)
 
     def test_sd11_no_bytecode_written(self):
         copy = os.path.join(self.dir, "copy scripts")

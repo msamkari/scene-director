@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """still_check.py - measure the seconds of a video in which (almost) nothing on screen changes.
 
-Samples the video 5 times a second at a small size and compares each sample with the two before it (0.2 s and 0.4 s).
+Reads the video at 30 samples a second and a small size, and compares each sample with the ones 1/30 s, 0.2 s and
+0.4 s before it.
 For every second it reports:
   changed  share of pixels that changed by more than --pixel-delta (largest value in that second)
   area     share of a 6x8 grid of cells with a visible change (small = local life, large = camera move or cut)
   state    still  (changed < --still), small (changed, area < --wide-area), wide (area >= --wide-area),
            flat   (almost no contrast in any colour channel and nothing changes: reported apart, not counted as still)
+A still or flat run is listed when it covers at least one whole still or flat second; its start and end are then
+measured sample by sample (to about 0.1 s). --fail-above applies to the longest of either.
 It also reports how much the mean brightness and the warmth (red minus blue) vary over the whole video.
 Brightness and warmth are frame averages, so content changes move them as much as lighting does.
 These are measurements, not a verdict on quality.
@@ -14,7 +17,7 @@ These are measurements, not a verdict on quality.
 Usage
   still_check.py [options] VIDEO
 
-Exit codes: 0 ran (and is within --fail-above, if given), 2 the longest still run exceeds --fail-above,
+Exit codes: 0 ran (and is within --fail-above, if given), 2 the longest still or flat run exceeds --fail-above,
 1 tool error. A `warning:` line on stderr means ffmpeg reported decode errors and the numbers may cover only
 part of the file. Needs: numpy and ffmpeg on PATH. Reads the video, writes nothing.
 """
@@ -31,8 +34,8 @@ sys.dont_write_bytecode = True  # "writes nothing": no __pycache__ in the plugin
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as C  # noqa: E402
 
-FPS = 5          # samples per second
-LAG = 2          # compare with each of the 2 samples before (one lag alone misses a blink with that period)
+FPS = 30         # samples per second
+LAGS = (1, 6, 12)  # compare with 1/30, 0.2 and 0.4 s before (one lag alone misses a blink with that period)
 W, H = 108, 192  # analysis size (aspect does not matter: only differences are measured)
 GRID_X, GRID_Y = 6, 8
 CELL_MIN = 0.02  # share of a cell's pixels that must change for the cell to count
@@ -125,26 +128,35 @@ def grid_area(np, mask):
 
 
 def analyse(np, stream, pixel_delta, still, wide_area):
-    """Per-second rows plus brightness and warmth series from a stream of RGB frames."""
-    prev = collections.deque(maxlen=LAG)
+    """Per-second rows, brightness and warmth series, and still / flat runs from a stream of RGB frames."""
+    prev = collections.deque(maxlen=LAGS[-1])
     secs = {}
     luma_all, warm_all = [], []
+    flats, quiet, held = [], [], []   # per sample: flat frame, still by all lags, same as the sample before
     n = 0
     for n, rgb in enumerate(stream, 1):
         f = rgb.astype(np.float32)
         luma = f @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
         row = secs.setdefault((n - 1) // FPS, {"changed": None, "area": 0.0, "flat": True})
-        row["flat"] = row["flat"] and float(f.std(axis=(0, 1)).max()) < FLAT_STD
+        flat = float(f.std(axis=(0, 1)).max()) < FLAT_STD
+        row["flat"] = row["flat"] and flat
+        flats.append(flat)
         luma_all.append(float(luma.mean()))
         warm_all.append(float(f[..., 0].mean() - f[..., 2].mean()))
-        if len(prev) == LAG:
-            mask = np.logical_or.reduce([np.abs(f - p).max(axis=2) > pixel_delta for p in prev])
+        masks = {k: np.abs(f - prev[-k]).max(axis=2) > pixel_delta for k in LAGS if k <= len(prev)}
+        held.append(bool(masks) and float(masks[1].mean()) < still)
+        is_quiet = False
+        if len(prev) == LAGS[-1]:
+            mask = np.logical_or.reduce(list(masks.values()))
             share = float(mask.mean())
             row["changed"] = share if row["changed"] is None else max(row["changed"], share)
-            row["area"] = max(row["area"], grid_area(np, mask))
+            if mask.any():
+                row["area"] = max(row["area"], grid_area(np, mask))
+            is_quiet = share < still
+        quiet.append(is_quiet)
         prev.append(f)
-    if n <= LAG:
-        raise C.ToolError("the video is too short to measure motion (under %.1f s)" % ((LAG + 1) / float(FPS)))
+    if n <= LAGS[-1]:
+        raise C.ToolError("the video is too short to measure motion (under %.1f s)" % ((LAGS[-1] + 1) / float(FPS)))
     duration = n / float(FPS)
     rows = []
     for sec in sorted(secs):
@@ -157,19 +169,36 @@ def analyse(np, stream, pixel_delta, still, wide_area):
             state = "flat" if r["flat"] else "still"
         rows.append({"t": sec, "end": round(min(sec + 1, duration), 1),
                      "changed": round(r["changed"], 4), "area": round(r["area"], 2), "state": state})
-    return rows, duration, luma_all, warm_all
+    return rows, duration, luma_all, warm_all, runs_of(rows, quiet, held, flats)
 
 
-def runs_of(rows, state):
-    runs = []
-    for r in rows:
-        if r["state"] != state:
+def runs_of(rows, quiet, held, flats):
+    """Runs [start, end] in seconds, one list for still and one for flat samples.
+
+    A sample is quiet when it matches all the earlier samples it is compared with, so a freeze is first seen 0.4 s
+    after it starts: the start is walked back over the samples that already matched their neighbour. Only a run
+    that covers a whole still or flat second is kept, so short holds inside moving seconds are not listed.
+    """
+    found = {"still": [], "flat": []}
+    i, total, last_end = 0, len(quiet), 0
+    # (first, last) measured sample of every second that is still or flat as a whole
+    anchors = [(max(r["t"] * FPS, LAGS[-1]), min((r["t"] + 1) * FPS, total) - 1)
+               for r in rows if r["state"] in ("still", "flat")]
+    while i < total:
+        if not quiet[i]:
+            i += 1
             continue
-        if runs and runs[-1][1] == r["t"]:
-            runs[-1][1] = r["end"]
-        else:
-            runs.append([r["t"], r["end"]])
-    return runs
+        flat, j = flats[i], i
+        while j + 1 < total and quiet[j + 1] and flats[j + 1] == flat:
+            j += 1
+        start = i
+        while start > last_end and i - start < LAGS[-1] and held[start] and flats[start - 1] == flat:
+            start -= 1
+        last_end = j + 1
+        if any(i <= first and j >= last for first, last in anchors):
+            found["flat" if flat else "still"].append([round(start / float(FPS), 1), round((j + 1) / float(FPS), 1)])
+        i = j + 1
+    return found
 
 
 def build_parser():
@@ -179,7 +208,7 @@ def build_parser():
     p.add_argument("--still", type=C.finite_float, default=0.005, help="changed share below which a second is still (default 0.005)")
     p.add_argument("--pixel-delta", type=C.finite_float, default=12.0, help="change (0-255) that counts for a pixel (default 12)")
     p.add_argument("--wide-area", type=C.finite_float, default=0.5, help="grid share from which a change is wide (default 0.5)")
-    p.add_argument("--fail-above", type=C.finite_float, default=None, help="exit 2 when the longest still run exceeds this many seconds")
+    p.add_argument("--fail-above", type=C.finite_float, default=None, help="exit 2 when the longest still or flat run exceeds this many seconds")
     p.add_argument("--per-second", action="store_true", help="print one line per second")
     p.add_argument("--timeout", type=C.finite_float, default=600.0, help="kill ffmpeg after this many seconds (default 600)")
     p.add_argument("--format", choices=("text", "json"), default="text")
@@ -204,18 +233,18 @@ def main():
     if os.path.splitext(video)[1].lower() in PLAYLIST_EXTS:
         raise C.ToolError("a playlist or list file is not a video: %s" % a.video)
     notes = []
-    rows, duration, luma, warm = analyse(np, frames(np, ffmpeg, video, a.timeout, notes),
+    rows, duration, luma, warm, runs = analyse(np, frames(np, ffmpeg, video, a.timeout, notes),
                                          a.pixel_delta, a.still, a.wide_area)
-    still_runs = runs_of(rows, "still")
-    flat_runs = runs_of(rows, "flat")
+    still_runs, flat_runs = runs["still"], runs["flat"]
     longest = round(max([e - s for s, e in still_runs] or [0]), 1)
+    longest_flat = round(max([e - s for s, e in flat_runs] or [0]), 1)
     counts = {k: sum(1 for r in rows if r["state"] == k) for k in ("still", "small", "wide", "flat")}
 
     def spread(v):
         return round(float(np.percentile(v, 95) - np.percentile(v, 5)), 1)
 
     result = {"duration": round(duration, 1), "seconds": counts, "still_runs": still_runs,
-              "longest_still": longest, "flat_runs": flat_runs,
+              "longest_still": longest, "flat_runs": flat_runs, "longest_flat": longest_flat,
               "brightness_range": spread(luma), "warmth_range": spread(warm),
               "decode_warnings": notes[0] if notes else None}
     if notes:
@@ -229,14 +258,16 @@ def main():
         print("duration: %.1f s | seconds still: %d, small motion: %d, wide motion: %d, flat: %d"
               % (duration, counts["still"], counts["small"], counts["wide"], counts["flat"]))
         print("still runs: %s | longest: %s s" % (still_runs, longest))
-        print("flat runs: %s" % flat_runs)
+        print("flat runs: %s | longest: %s s" % (flat_runs, longest_flat))
         print("brightness range: %s of 255 | warmth range (red-blue): %s"
               % (result["brightness_range"], result["warmth_range"]))
         if a.per_second:
             for r in rows:
                 print("  %4d s  %-5s changed=%.4f area=%.2f" % (r["t"], r["state"], r["changed"], r["area"]))
-    if a.fail_above is not None and longest > a.fail_above:
-        sys.stderr.write("still_check: longest still run %s s is above --fail-above %s\n" % (longest, a.fail_above))
+    frozen = max(longest, longest_flat)
+    if a.fail_above is not None and frozen > a.fail_above:
+        kind = "still" if longest >= longest_flat else "flat"
+        sys.stderr.write("still_check: longest %s run %s s is above --fail-above %s\n" % (kind, frozen, a.fail_above))
         return C.EXIT_FINDING
     return C.EXIT_OK
 

@@ -12,9 +12,9 @@ Needs Python 3.8+, numpy and ffmpeg on PATH. The script reads the video and writ
 Limits:
 
 - It measures pixel change, not quality. Strong grain can look like motion; very slow drifts, very small movers and very faint changes can look still.
-- Samples are 0.2 s apart: a blink that repeats every 0.2 s (or a divisor of it) and a 1-2 frame flash can be missed.
-- Runs are counted in whole one-second slots: a freeze can be reported up to about 1 s shorter than it is, so `--fail-above N` can pass a freeze of almost N+1 s. A last partial second counts as one in the second counts.
-- A frozen frame with very low contrast (for example a faint dark scene) is reported `flat`, not still, and `--fail-above` ignores it.
+- The video is read at 30 samples a second: a single-frame flash in a 60 fps video can be missed.
+- A still or flat run is listed only when it covers a whole still or flat second; its edges are measured to about 0.1 s, so it can be longer than the seconds counted. A hold shorter than that is not listed. A last partial second counts as one.
+- A frozen frame with very low contrast (for example a faint dark scene) is listed as `flat`, not still; `--fail-above` counts both.
 - A damaged file that ffmpeg can partly decode exits 0 with a `warning:` line. A file cut without any decode error is not detected.
 - With several video streams, ffmpeg picks one and the output does not say which.
 - The skill's command fails when the plugin's own install path contains a space (seen live: the quoted retry needs a manual approval).
