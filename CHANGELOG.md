@@ -10,5 +10,5 @@
 - Fix: device names and URL or protocol strings are refused with the right reason.
 - Fix: no `__pycache__` is written into the plugin folder.
 - Skill and docs: what `flat` and `warning:` mean, a file name with a single quote, and the limits found in the first break round.
-- Known limits: periodic changes at the 0.2 s sampling step, whole-second runs, faint frozen frames reported `flat`, ffmpeg refused when it is below the current folder.
+- Known limits: periodic changes at the 0.2 s sampling step, whole-second runs, faint frozen frames reported `flat`, ffmpeg refused when it is below the current folder, the skill command fails when the plugin path contains a space.
 - Known limits: a very small mover (about 24 px on a 540x960 frame) and a slow colour shift read as still (the shift still shows in the warmth range).
