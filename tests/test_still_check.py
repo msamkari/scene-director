@@ -2,6 +2,7 @@
 """Tests on small videos generated with ffmpeg (H.264 encoded, so compression noise is included)."""
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -317,6 +318,62 @@ class BreakRound2(Base):
         code, _, err = self.run_tool("--", bs + "??" + bs + "C:" + bs + "x.mp4")
         self.assertEqual(code, 1)
         self.assertIn("device", err)
+
+
+class JoinedRuns(Base):
+    """Still and flat samples of one unbroken freeze count as one run (R2-1, R2-2). Lossless, exact grey levels."""
+
+    # a grey frame with a patch on its top fifth: channel std = 0.4 x patch step, so 7 is flat (2.8) and 8 is not (3.2)
+    W, H = 216, 384
+
+    def grey(self, patch, level=100):
+        top = int(self.H * 0.2)
+        return bytes([patch]) * (self.W * top * 3) + bytes([level]) * (self.W * (self.H - top) * 3)
+
+    def noisy(self, k):
+        n = self.W * self.H * 3
+        if not hasattr(self, "_tex"):
+            self._tex = random.Random(7).getrandbits(8 * n).to_bytes(n, "little")
+        shift = (k * 7 * 3) % n
+        return self._tex[shift:] + self._tex[:shift]
+
+    def raw(self, name, frames):
+        out = os.path.join(self.dir, name)
+        subprocess.run([FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
+                        "%dx%d" % (self.W, self.H), "-r", "30", "-i", "-", "-c:v", "ffv1", out],
+                       input=b"".join(frames), check=True)
+        return out
+
+    def assert_gate(self, video, kind, longest):
+        code, out, err = self.run_tool("--format", "json", "--fail-above", "3", "--", video)
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("still_check: longest %s run" % kind, err)
+        r = json.loads(out)
+        self.assertAlmostEqual(r["longest_frozen"], longest, delta=0.12, msg=r["frozen_runs"])
+        return r
+
+    def test_r2_1_contrast_hovering_at_the_flat_limit(self):
+        a, b = self.grey(107), self.grey(108)
+        r = self.assert_gate(self.raw("hover.mkv", [a if (k // 15) % 2 == 0 else b for k in range(300)]),
+                             "frozen", 10.0)
+        self.assertEqual((r["still_runs"], r["flat_runs"]), ([], []))
+
+    def test_r2_2_still_and_flat_parts_are_added(self):
+        moving = [self.noisy(k) for k in range(30)]
+        r = self.assert_gate(self.raw("split.mkv", moving + [self.grey(107)] * 87 + [self.grey(108)] * 87 + moving),
+                             "frozen", 5.8)
+        self.assertLess(max(r["longest_still"], r["longest_flat"]), 3.2)
+
+    def test_motion_between_still_and_flat_is_not_joined(self):
+        frames = [self.grey(108)] * 75 + [self.noisy(k) for k in range(60)] + [self.grey(107)] * 75
+        r = self.measure(self.raw("gap.mkv", frames))
+        self.assertEqual(len(r["frozen_runs"]), 2, r["frozen_runs"])
+        self.assertLess(r["longest_frozen"], 3.0)
+
+    def test_hard_cut_between_two_freezes_is_not_joined(self):
+        r = self.measure(self.raw("cutblack.mkv", [self.noisy(0)] * 90 + [self.grey(0, 0)] * 90))
+        self.assertEqual(len(r["frozen_runs"]), 2, r["frozen_runs"])
+        self.assertLess(r["longest_frozen"], 3.2)
 
 
 if __name__ == "__main__":

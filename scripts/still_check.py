@@ -9,8 +9,9 @@ For every second it reports:
   state    still  (changed < --still), small (changed, area < --wide-area), wide (area >= --wide-area),
            flat   (almost no contrast in any colour channel and nothing changes: reported apart, not counted as still)
 A still or flat run is listed when it covers at least one whole still or flat second; its start and end are then
-measured sample by sample (usually to about 0.1 s). --fail-above applies to the longest of either; the two kinds
-are not added together. Exit 2 is a finding only with the `still_check: longest ... run` line on stderr.
+measured sample by sample (usually to about 0.1 s). Frozen runs are the same measurement with still and flat taken
+together, so a freeze that moves between the two is one run; --fail-above applies to the longest frozen run.
+Exit 2 is a finding only with the `still_check: longest ... run` line on stderr.
 It also reports how much the mean brightness and the warmth (red minus blue) vary over the whole video.
 Brightness and warmth are frame averages, so content changes move them as much as lighting does.
 These are measurements, not a verdict on quality.
@@ -18,7 +19,7 @@ These are measurements, not a verdict on quality.
 Usage
   still_check.py [options] VIDEO
 
-Exit codes: 0 ran (and is within --fail-above, if given), 2 the longest still or flat run exceeds --fail-above,
+Exit codes: 0 ran (and is within --fail-above, if given), 2 the longest frozen (still and/or flat) run exceeds --fail-above,
 1 tool error. A `warning:` line on stderr means ffmpeg reported decode errors and the numbers may cover only
 part of the file. Needs: numpy and ffmpeg on PATH. Reads the video, writes nothing.
 """
@@ -181,31 +182,38 @@ def analyse(np, stream, pixel_delta, still, wide_area):
 
 
 def runs_of(rows, quiet, held, flats):
-    """Runs [start, end] in seconds, one list for still and one for flat samples.
+    """Runs [start, end] in seconds: one list for still samples, one for flat ones, one for both together (frozen).
 
     A sample is quiet when it matches all the earlier samples it is compared with, so a freeze is first seen 0.4 s
     after it starts: the start is walked back over the samples that already matched their neighbour. Only a run
     that covers a whole still or flat second is kept, so short holds inside moving seconds are not listed.
     """
-    found = {"still": [], "flat": []}
-    i, total, last_end = 0, len(quiet), 0
+    total = len(quiet)
     # (first, last) measured sample of every second that is still or flat as a whole
     anchors = [(max(r["t"] * FPS, LAGS[-1]), min((r["t"] + 1) * FPS, total) - 1)
                for r in rows if r["state"] in ("still", "flat")]
-    while i < total:
-        if not quiet[i]:
-            i += 1
-            continue
-        flat, j = flats[i], i
-        while j + 1 < total and quiet[j + 1] and flats[j + 1] == flat:
-            j += 1
-        start = i
-        while start > last_end and i - start < LAGS[-1] and held[start] and flats[start - 1] == flat:
-            start -= 1
-        if any(i <= first and j >= last for first, last in anchors):
-            last_end = j + 1   # only a listed run blocks the next walk-back; a dropped fragment must not
-            found["flat" if flat else "still"].append([round(start / float(FPS), 1), round((j + 1) / float(FPS), 1)])
-        i = j + 1
+
+    def walk(kinds):
+        """(kind, [start, end]) of every listed run of quiet samples of one kind."""
+        i, last_end = 0, 0
+        while i < total:
+            if not quiet[i]:
+                i += 1
+                continue
+            kind, j = kinds[i], i
+            while j + 1 < total and quiet[j + 1] and kinds[j + 1] == kind:
+                j += 1
+            start = i
+            while start > last_end and i - start < LAGS[-1] and held[start] and kinds[start - 1] == kind:
+                start -= 1
+            if any(i <= first and j >= last for first, last in anchors):
+                last_end = j + 1   # only a listed run blocks the next walk-back; a dropped fragment must not
+                yield kind, [round(start / float(FPS), 1), round((j + 1) / float(FPS), 1)]
+            i = j + 1
+
+    found = {"still": [], "flat": [], "frozen": [run for _, run in walk([False] * total)]}
+    for flat, run in walk(flats):
+        found["flat" if flat else "still"].append(run)
     return found
 
 
@@ -216,7 +224,7 @@ def build_parser():
     p.add_argument("--still", type=C.finite_float, default=0.005, help="changed share below which a second is still (default 0.005)")
     p.add_argument("--pixel-delta", type=C.finite_float, default=12.0, help="change (0-255) that counts for a pixel (default 12)")
     p.add_argument("--wide-area", type=C.finite_float, default=0.5, help="grid share from which a change is wide (default 0.5)")
-    p.add_argument("--fail-above", type=C.finite_float, default=None, help="exit 2 when the longest still or flat run exceeds this many seconds")
+    p.add_argument("--fail-above", type=C.finite_float, default=None, help="exit 2 when the longest frozen (still and/or flat) run exceeds this many seconds")
     p.add_argument("--per-second", action="store_true", help="print one line per second")
     p.add_argument("--timeout", type=C.finite_float, default=600.0, help="stop if the whole measurement takes longer (seconds, default 600)")
     p.add_argument("--format", choices=("text", "json"), default="text")
@@ -251,8 +259,11 @@ def main():
     def spread(v):
         return round(float(np.percentile(v, 95) - np.percentile(v, 5)), 1)
 
+    # never below the one-kind runs: their walk-back can reach a few samples further than the joined one
+    longest_frozen = round(max([e - s for s, e in runs["frozen"]] + [longest, longest_flat]), 1)
     result = {"duration": round(duration, 1), "seconds": counts, "still_runs": still_runs,
               "longest_still": longest, "flat_runs": flat_runs, "longest_flat": longest_flat,
+              "frozen_runs": runs["frozen"], "longest_frozen": longest_frozen,
               "brightness_range": spread(luma), "warmth_range": spread(warm),
               "decode_warnings": notes[0] if notes else None}
     if notes:
@@ -267,15 +278,16 @@ def main():
               % (duration, counts["still"], counts["small"], counts["wide"], counts["flat"]))
         print("still runs: %s | longest: %s s" % (still_runs, longest))
         print("flat runs: %s | longest: %s s" % (flat_runs, longest_flat))
+        print("frozen runs (still and flat together): %s | longest: %s s" % (runs["frozen"], longest_frozen))
         print("brightness range: %s of 255 | warmth range (red-blue): %s"
               % (result["brightness_range"], result["warmth_range"]))
         if a.per_second:
             for r in rows:
                 print("  %4d s  %-5s changed=%.4f area=%.2f" % (r["t"], r["state"], r["changed"], r["area"]))
-    frozen = max(longest, longest_flat)
-    if a.fail_above is not None and frozen > a.fail_above:
-        kind = "still" if longest >= longest_flat else "flat"
-        sys.stderr.write("still_check: longest %s run %s s is above --fail-above %s\n" % (kind, frozen, a.fail_above))
+    if a.fail_above is not None and longest_frozen > a.fail_above:
+        kind = "still" if longest >= longest_frozen else "flat" if longest_flat >= longest_frozen else "frozen"
+        sys.stderr.write("still_check: longest %s run %s s is above --fail-above %s\n"
+                         % (kind, longest_frozen, a.fail_above))
         return C.EXIT_FINDING
     return C.EXIT_OK
 

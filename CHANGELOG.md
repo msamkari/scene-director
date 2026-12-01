@@ -20,4 +20,5 @@
 - Fix: `FFREPORT` / `AV_LOG_*` in the environment made ffmpeg write a log file and could raise a false damage warning; they are no longer passed on.
 - Fix: the `--timeout` message names the whole measurement, not ffmpeg.
 - Fix: more protocol strings and the NT object path are refused with the right reason.
-- Known limits (open): still and flat runs are not joined; freezes up to about 2.4 s can go unlisted; low-bitrate small files can read as motion; python's own exit 2 on a wrong script path.
+- Change: still and flat samples of one unbroken freeze are also reported joined (`frozen runs`; JSON `frozen_runs`, `longest_frozen`) and `--fail-above` reads the longest of these. Before, such a freeze was split into shorter runs, or none, and passed the gate.
+- Known limits (open): freezes up to about 2.4 s can go unlisted; low-bitrate small files can read as motion; python's own exit 2 on a wrong script path.
