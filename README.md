@@ -1,11 +1,28 @@
 # scene-director
 
-Local draft (not published). One Claude Code skill:
+Direct each scene of a short video before you build it, and find the seconds of the render where nothing moves. One Claude Code skill:
 
 1. A direction plan per scene: light, ambient life, camera, one big moment, progress indicator, ending in the same world; with a voice-over, a beat sheet with sourced facts, then building one approved scene at a time.
 2. `scripts/still_check.py`: which seconds of a rendered video are still, and how much the average brightness and warmth of the frame vary (content changes count, not only lighting).
 
-Needs Python 3.8+, numpy and ffmpeg on PATH. The script reads the video and writes nothing.
+## Install
+
+Install from the marketplace (to try it without installing: `claude --plugin-dir /path/to/scene-director`).
+
+```
+/plugin marketplace add msamkari/samkari-plugins
+/plugin install scene-director@samkari-plugins
+```
+
+## Requirements
+
+| What | Licence | Install |
+|---|---|---|
+| Python 3.8+ | PSF | python.org or your package manager |
+| numpy | BSD-3-Clause | `python -m pip install numpy` |
+| ffmpeg on `PATH` | LGPL or GPL, depending on the build you install | Windows `winget install Gyan.FFmpeg`, macOS `brew install ffmpeg`, Debian/Ubuntu `sudo apt install ffmpeg` |
+
+ffmpeg is run as a separate program; this plugin does not bundle or link it. The script reads the video and writes nothing.
 
     python scripts/still_check.py --per-second -- video.mp4
 
@@ -29,4 +46,10 @@ The layer checklist is a heuristic from a small sample, not a tested rule.
 
 Tests: `python tests/test_still_check.py`
 
-License: MIT.
+## Privacy
+
+The script makes no network calls and sends no telemetry. The skill runs inside your Claude Code session, so the script's output and any project file Claude reads go to the model like anything else you open there.
+
+## License
+
+MIT.

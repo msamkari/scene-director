@@ -1,7 +1,7 @@
 # Changelog
 
-## 0.1.0 (unreleased)
-- First local draft: scene-director skill and still_check.py.
+## 0.1.0
+- First release: scene-director skill and still_check.py.
 - Docs: brightness and warmth ranges are frame averages and do not isolate lighting.
 - Skill: a single still second is reported, not treated as a problem.
 - Fix: a frozen frame with equal brightness but different colours (half red, half grey) was reported `flat` and escaped `--fail-above`; flat now looks at each colour channel (same threshold).
