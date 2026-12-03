@@ -250,7 +250,7 @@ class BreakRound1(Base):
 
     def test_sd3_freeze_length_is_not_cut_to_whole_seconds(self):
         # moving, frozen from frame 105 for 117 more frames (3.9 s), moving again
-        v = self.make("freeze39.mp4", "testsrc2=s=540x960:r=30:d=10,loop=loop=117:size=1:start=105")
+        v = self.make("freeze39.mp4", "testsrc2=s=540x960:r=30:d=10,loop=loop=117:size=1:start=105,setpts=N/30/TB")
         r = self.measure(v)
         self.assertAlmostEqual(r["longest_still"], 3.9, delta=0.15, msg=r["still_runs"])
         self.assertEqual(self.run_tool("--fail-above", "3", "--", v)[0], 2)
