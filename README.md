@@ -39,7 +39,7 @@ Limits:
 - A damaged file that ffmpeg can partly decode exits 0 with a `warning:` line. A file cut without any decode error is not detected.
 - With several video streams, ffmpeg picks one and the output does not say which.
 - The skill's command fails when the plugin's own install path contains a space (seen live: the quoted retry needs a manual approval).
-- The plan-first rule lives in the skill, so it applies only when the skill is loaded. With the 0.1.1 description haiku did not load it for a "check this and build it now" message (2 of 2). With the 0.1.2 description haiku and sonnet loaded it and stopped at the plan (3 of 3 each, headless, skill load approved); that is a small sample, so naming the skill is still the sure way.
+- The plan-first rule lives in the skill, so it applies only when the skill is loaded. With the 0.1.1 description haiku did not load it for a "check this and build it now" message (2 of 2). With the 0.1.2 description haiku and sonnet loaded it and stopped at the plan for that message (3 of 3 each, headless, skill load approved), but haiku still did not load it for an Arabic build-only message (0 of 2) and built; naming the skill is still the sure way.
 - The skill calls `python` (not `python3`) and does not take a file name containing a single quote.
 - ffmpeg is refused when it sits in the current folder or below it. The "below it" part is not applied from the home folder, a folder above it or a drive root, so per-user installs (winget, scoop) work there; an ffmpeg that PATH already points to below one of those folders is trusted. The home folder is the one the operating system records for the account; `USERPROFILE` / `HOME` are ignored. `PATH` itself is trusted.
 
