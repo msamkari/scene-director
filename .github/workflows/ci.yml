@@ -13,6 +13,9 @@ jobs:
       matrix:
         os: [ubuntu-22.04, windows-latest]
         python: ["3.8", "3.12"]
+        include:
+          - os: macos-latest   # arm64: no 3.8 builds
+            python: "3.12"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,6 +31,9 @@ jobs:
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
         run: choco install ffmpeg -y --no-progress
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
       - name: Unit tests
         run: python -X utf8 -m unittest discover -s tests -v
       - name: Manifest is valid JSON with required fields
@@ -51,7 +57,7 @@ jobs:
           echo clean
       - name: Every commit author is the project identity
         run: |
-          others=$(git log --all --no-merges --format='%an,%ae' | sort -u | grep -vx 'msamkari,msamkari@users\.noreply\.github\.com' || true)
+          others=$(git log --all --no-merges --format='%an,%ae' | sort -u | grep -vxE '(msamkari|Mohammad Samkari),msamkari@users\.noreply\.github\.com' || true)
           if [ -n "$others" ]; then echo "unexpected commit author:"; echo "$others"; exit 1; fi
           if git log --all --no-merges --format=%B | grep -qiE 'co-authored-by|claude\.ai/code|generated with'; then echo "trailer or session link in a commit message"; exit 1; fi
           echo clean
