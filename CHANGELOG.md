@@ -8,6 +8,7 @@
 - Fix: the folder trust rule reads the home folder from the operating system, not from `USERPROFILE` / `HOME`.
 - Skill: the freeze length is the run's end minus its start; the per-second table is not a measure of it (a live run on 0.1.0 reported about 4 s for a 5.0 s freeze).
 - CI: macOS added.
+- Headless trials on this version (synthetic clip, bypass mode): the 5.0 s freeze length was reported right 3 of 3 times on sonnet and 3 of 3 on haiku (the 0.1.0 wording also got it right 2 of 2 on the same prompt, so the earlier misread was not reproduced). One message asking to check and to build "without asking": sonnet ran the check, stopped at the plan, and after approval in the same conversation built only the first station, showed stills and asked. Haiku did not load the skill in 2 of 2 and built without a plan; with the skill named in the message it held the gate (1 of 1).
 
 ## 0.1.0
 - First release: scene-director skill and still_check.py.
