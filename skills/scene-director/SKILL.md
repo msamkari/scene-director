@@ -1,6 +1,6 @@
 ---
 name: scene-director
-description: Plan the direction of each scene in a short video (light, ambient motion, camera, one big moment, progress indicator, ending over the same world) and measure the seconds of a rendered video where nothing moves. Use when the user is writing or reviewing a reel, explainer or motion-graphics video and says the scenes feel flat, static, lifeless or all the same, asks how to direct a scene, or wants a still-frame check on a render.
+description: Use FIRST, before running any command or writing any file, whenever the user asks to check, review, build, animate or render a short video, reel, explainer or motion-graphics video or clip, including one message such as "check the clip and build it now, don't ask me". Holds the plan-before-build rule and the still-frame check (seconds of a render where nothing moves). Also use to direct scenes (light, ambient motion, camera, one big moment, progress indicator, ending) or when they feel flat, static, lifeless or all the same. Not for only converting, compressing, trimming, downloading or transcribing a video file.
 allowed-tools: Bash(python ${CLAUDE_PLUGIN_ROOT}/scripts/still_check.py *)
 ---
 
@@ -72,7 +72,7 @@ Exit codes: 0 ran, 3 over `--fail-above` (stderr also has the line `still_check:
 - A second containing one cut counts as wide even if both shots are frozen.
 - The video is read at 30 samples a second: a single-frame flash in a 60 fps video can be missed.
 - A run is listed from 1.0 s measured, wherever it falls; a shorter hold is not listed. Edges are usually within 0.1 s, but a slow pan just before a freeze can add up to 0.4 s. The `still` and `flat` second counts cover whole seconds only, so they can be smaller than a run suggests.
-- A run, frozen ones included, ends wherever something changes visibly. Two runs that touch are joined only when no sample differs visibly from the one before it and little changed over 0.4 s (an encoder stepping a slow fade); a very short, small and slow movement between two holds can be joined too. When the `still` plus `flat` seconds are many more than the longest frozen run, say so and check those times (`--per-second`).
+- A run, frozen ones included, ends wherever something changes visibly. Two runs that touch are joined only when no sample differs visibly from the one before it and little changed over 0.4 s, and faintly (an encoder stepping a slow fade); a faint or very small, slow movement between two holds can be joined too, and a very small one (a mouth, a clock hand) can read as still without any join. When the `still` plus `flat` seconds are many more than the longest frozen run, say so and check those times (`--per-second`).
 - On small or low-bitrate files (previews, proxies), keyframe pulses and grain can read as motion. A gap in the file's timestamps reads as a still run.
 - `--timeout` is a stall limit, not a limit on the whole run.
 - With several video streams, ffmpeg picks one and the output does not say which.

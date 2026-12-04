@@ -10,7 +10,8 @@ For every second it reports:
            flat   (almost no contrast in any colour channel and nothing changes: reported apart, not counted as still)
 A still or flat run is listed when it is measured at 1.0 s or longer, wherever it falls against the whole seconds;
 its start and end are measured sample by sample (usually to about 0.1 s). Two runs that touch, with no visible change
-from one sample to the next where they meet (an encoder stepping a slow fade), are one run. Frozen runs are the same
+from one sample to the next where they meet and only faint changes against the older ones (an encoder stepping a
+slow fade), are one run. Frozen runs are the same
 measurement with still and flat taken together, so a freeze that moves between the two is one run; --fail-above
 applies to the longest frozen run.
 It also reports how much the mean brightness and the warmth (red minus blue) vary over the whole video.
@@ -44,6 +45,7 @@ W, H = 108, 192  # analysis size (aspect does not matter: only differences are m
 GRID_X, GRID_Y = 6, 8
 CELL_MIN = 0.02  # share of a cell's pixels that must change for the cell to count
 FLAT_STD = 3.0   # a frame is flat when every colour channel's standard deviation is below this
+JOIN_DELTA = 2   # ... and the pixels that changed there did so by little: median at most this times --pixel-delta
 MIN_RUN = FPS    # a run is listed from this many samples (1.0 s)
 JOIN_SHARE = 4   # touching runs are joined only while the change where they meet stays below this times --still
 MAX_HOURS = 6    # longest video measured; a file whose timestamps claim more is stopped
@@ -166,7 +168,7 @@ def analyse(np, stream, pixel_delta, still, wide_area):
     prev = collections.deque(maxlen=LAGS[-1])
     secs = {}
     luma_all, warm_all = [], []
-    flats, quiet, held, shares = [], [], [], []   # per sample: flat, still by all lags, same as the one before, changed share
+    flats, quiet, held, shares, sharp = [], [], [], [], []   # per sample: flat, still, same as before, changed share, strong
     n = 0
     for n, rgb in enumerate(stream, 1):
         f = rgb.astype(np.float32)
@@ -179,7 +181,7 @@ def analyse(np, stream, pixel_delta, still, wide_area):
         warm_all.append(float(f[..., 0].mean() - f[..., 2].mean()))
         masks = {k: np.abs(f - prev[-k]).max(axis=2) > pixel_delta for k in LAGS if k <= len(prev)}
         held.append(bool(masks) and float(masks[1].mean()) < still)
-        is_quiet, share = False, 1.0
+        is_quiet, share, strong = False, 1.0, False
         if len(prev) == LAGS[-1]:
             mask = np.logical_or.reduce(list(masks.values()))
             share = float(mask.mean())
@@ -187,8 +189,12 @@ def analyse(np, stream, pixel_delta, still, wide_area):
             if mask.any():
                 row["area"] = max(row["area"], grid_area(np, mask))
             is_quiet = share < still
+            if still <= share < JOIN_SHARE * still:   # only such a sample can be bridged: how big is its change?
+                amount = np.maximum.reduce([np.abs(f - prev[-k]).max(axis=2) for k in LAGS])[mask]
+                strong = float(np.median(amount)) > JOIN_DELTA * pixel_delta
         quiet.append(is_quiet)
         shares.append(share)
+        sharp.append(strong)
         prev.append(f)
     if n <= LAGS[-1]:
         raise C.ToolError("the video is too short to measure motion (under %.1f s)" % ((LAGS[-1] + 1) / float(FPS)))
@@ -204,16 +210,17 @@ def analyse(np, stream, pixel_delta, still, wide_area):
             state = "flat" if r["flat"] else "still"
         rows.append({"t": sec, "end": round(min(sec + 1, duration), 1),
                      "changed": round(r["changed"], 4), "area": round(r["area"], 2), "state": state})
-    return rows, duration, luma_all, warm_all, runs_of(quiet, held, flats, shares, JOIN_SHARE * still)
+    return rows, duration, luma_all, warm_all, runs_of(quiet, held, flats, shares, sharp, JOIN_SHARE * still)
 
 
-def runs_of(quiet, held, flats, shares, join_below):
+def runs_of(quiet, held, flats, shares, sharp, join_below):
     """Runs [start, end] in seconds: one list for still samples, one for flat ones, one for both together (frozen).
 
     A sample is quiet when it matches all the earlier samples it is compared with, so a freeze is first seen 0.4 s
     after it starts: the start is walked back over the samples that already matched their neighbour. A run that
     touches the one before is joined to it when every sample where they meet matches its neighbour and little changed
-    against the older samples (a hard cut or a dissolve fails one of the two). Only runs of MIN_RUN samples or more
+    against the older samples, and faintly (a hard cut or dissolve fails one of the first two; something small
+    appearing or changing shape fails the last). Only runs of MIN_RUN samples or more
     are listed, so shorter holds inside moving parts are not.
     """
     total = len(quiet)
@@ -234,7 +241,8 @@ def runs_of(quiet, held, flats, shares, join_below):
             while start > floor and i - start < LAGS[-1] and held[start] and kinds[start - 1] == kind:
                 start -= 1
             if (run is not None and run[0] == kind and start <= run[2]
-                    and all(held[run[2]:i + 1]) and max(shares[run[2]:i] or [0]) < join_below):
+                    and all(held[run[2]:i + 1]) and max(shares[run[2]:i] or [0]) < join_below
+                    and not any(sharp[run[2]:i])):
                 run[2] = j + 1
             else:
                 if long_enough:

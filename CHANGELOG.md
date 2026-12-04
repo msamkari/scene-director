@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+- **Fix (gates):** two touching runs are no longer joined when something small appears or changes shape between them (a mouth shape, a highlighted caption word, a check mark). 0.1.1 bridged these, so short holds in moving scenes could be listed as one longer freeze. A join now also needs the changed pixels to have changed faintly (median at most twice `--pixel-delta`). `--fail-above` can now pass videos that 0.1.1 failed. The slow-fade case of 0.1.1 still reads as one 14 s run. Checked on three finished renders (52 to 104 s): the joined runs that showed visible changes are gone.
+- Skill: new description, so it also loads for "check the clip and build it now" requests. Headless trials (accept-edits mode, skill load approved): loaded and stopped at the plan 3 of 3 on haiku (one more haiku run without that approval tried to load it and was refused) and 3 of 3 on sonnet; it did not load for four unrelated video requests (GIF, first frame, resolution, compress; haiku 2, sonnet 2). The check command ran without a permission denial in those 6 runs. In accept-edits mode without a person, loading the skill itself needs approval.
+- Timed once: 100 s of 4K measured in 19 s, and a 25-minute 720p file in about 2 minutes with `--timeout 3` without being cut off.
+- CI: the extra run on pushes to `fix/**` branches is removed (pull requests and `main` still run).
+
 ## 0.1.1
 - **Breaking (gates):** the finding exit code is 3, was 2. Python exits 2 by itself when it cannot open the script, so a wrong or split path read as a finding. 2 is now never the tool's own code. A gate that tests for 2 must test for 3.
 - **Change (gates):** a run is listed when it is measured at 1.0 s or longer. Before, it had to cover a whole calendar second, so a freeze of up to about 2.4 s could go unlisted depending on where it fell. `--fail-above` below about 2.4 can now fail on videos that passed, and short holds inside moving parts are now listed.

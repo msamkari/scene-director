@@ -488,6 +488,29 @@ class OpenLimits(Raw):
         r = self.measure(self.raw("pop.mkv", self.drift(0.05, step=150, over=1)))
         self.assertEqual(len(r["frozen_runs"]), 2, r["frozen_runs"])
 
+    def blocks(self, level):
+        """Two 1.5 s holds with three small blocks (each under --still) appearing 4 frames apart between them."""
+        def shot(count):
+            f = bytearray([60]) * (self.W * self.H * 3)
+            f[-self.W * 300:] = self.noisy(0)[:self.W * 300]
+            for b in range(count):
+                for y in range(18):
+                    at = ((100 + y) * self.W + 20 + b * 40) * 3
+                    f[at:at + 54] = bytes([level]) * 54
+            return bytes(f)
+        steps = sum(([shot(b)] * 4 for b in (1, 2)), [])
+        return [self.noisy(k) for k in range(30)] + [shot(0)] * 45 + steps + [shot(3)] * 45
+
+    def test_small_things_appearing_between_holds_are_not_joined(self):
+        # 0.1.1 bridged these (a mouth shape, a highlighted caption word, a check mark) into one long "freeze"
+        r = self.measure(self.raw("blocks.mkv", self.blocks(220)))
+        self.assertEqual(len(r["frozen_runs"]), 2, r["frozen_runs"])
+        self.assertLess(r["longest_frozen"], 2.0)
+
+    def test_the_same_changes_when_faint_are_joined(self):
+        r = self.measure(self.raw("faint blocks.mkv", self.blocks(76)))
+        self.assertEqual(len(r["frozen_runs"]), 1, r["frozen_runs"])
+
     def assert_gate_above(self, video, limit, longest):
         code, out, err = self.run_tool("--format", "json", "--fail-above", limit, "--", video)
         self.assertEqual(code, 3, out + err)
