@@ -30,17 +30,17 @@ Limits:
 
 - It measures pixel change, not quality. Strong grain can look like motion; very slow drifts, very small movers and very faint changes can look still.
 - The video is read at 30 samples a second: a single-frame flash in a 60 fps video can be missed.
-- A still or flat run is listed only when it covers a whole still or flat second, so a freeze of up to about 2.4 s can go unlisted, depending on where it falls. Edges are usually within 0.1 s, but a slow pan just before a freeze can add up to 0.4 s. A last partial second counts as one.
-- Still and flat are also listed together as `frozen runs`, which is what `--fail-above` reads, so a freeze that moves between the two (a very slow fade into a black hold; a quicker fade counts as motion) is one run. Any change, even for one sample, still ends a run. In an encoded file a slow fade can step, so one freeze may show as two runs that touch, each counted on its own by `--fail-above`.
+- A still or flat run is listed when it is measured at 1.0 s or longer, wherever it falls against the whole seconds. Edges are usually within 0.1 s, but a slow pan just before a freeze can add up to 0.4 s.
+- Still and flat are also listed together as `frozen runs`, which is what `--fail-above` reads, so a freeze that moves between the two (a very slow fade into a black hold; a quicker fade counts as motion) is one run. Two runs that touch, with no sample visibly different from the one before it and little change over 0.4 s (an encoder stepping a slow fade), are joined; so is a very short, small and slow movement between two holds. A hard cut or a dissolve of a large area still separates runs.
 - On small or low-bitrate files, keyframe pulses and grain can read as motion. A gap in the timestamps reads as a still run.
-- `--timeout` (600 s) covers the whole measurement; about 10x real time was seen on a small video, so very long videos need more.
-- Exit 2 is a finding only with the stderr line `still_check: longest ... run`; python also exits 2 when it cannot open the script.
+- `--timeout` (600 s) is the longest wait for a new frame from ffmpeg, not a limit on the whole run; videos up to 6 hours are measured. Inside Claude Code the Bash tool has its own time limit, so long videos run in the background.
+- Exit codes: 0 ran, 3 the longest frozen run is above `--fail-above` (changed in 0.1.1, was 2), 1 tool error. Python itself exits 2 when it cannot open the script, so 2 never means a finding.
 - A frozen frame with very low contrast (for example a faint dark scene) is listed as `flat`, not still; `--fail-above` counts it either way.
 - A damaged file that ffmpeg can partly decode exits 0 with a `warning:` line. A file cut without any decode error is not detected.
 - With several video streams, ffmpeg picks one and the output does not say which.
 - The skill's command fails when the plugin's own install path contains a space (seen live: the quoted retry needs a manual approval).
 - The skill calls `python` (not `python3`) and does not take a file name containing a single quote.
-- ffmpeg is refused when it sits in the current folder or below it. The "below it" part is not applied from the home folder, a folder above it or a drive root, so per-user installs (winget, scoop) work there; an ffmpeg that PATH already points to below one of those folders is trusted. The home folder is read from the environment (`USERPROFILE` / `HOME`), which is trusted.
+- ffmpeg is refused when it sits in the current folder or below it. The "below it" part is not applied from the home folder, a folder above it or a drive root, so per-user installs (winget, scoop) work there; an ffmpeg that PATH already points to below one of those folders is trusted. The home folder is the one the operating system records for the account; `USERPROFILE` / `HOME` are ignored. `PATH` itself is trusted.
 
 The layer checklist is a heuristic from a small sample, not a tested rule.
 

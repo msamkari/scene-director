@@ -8,10 +8,11 @@ For every second it reports:
   area     share of a 6x8 grid of cells with a visible change (small = local life, large = camera move or cut)
   state    still  (changed < --still), small (changed, area < --wide-area), wide (area >= --wide-area),
            flat   (almost no contrast in any colour channel and nothing changes: reported apart, not counted as still)
-A still or flat run is listed when it covers at least one whole still or flat second; its start and end are then
-measured sample by sample (usually to about 0.1 s). Frozen runs are the same measurement with still and flat taken
-together, so a freeze that moves between the two is one run; --fail-above applies to the longest frozen run.
-Exit 2 is a finding only with the `still_check: longest ... run` line on stderr.
+A still or flat run is listed when it is measured at 1.0 s or longer, wherever it falls against the whole seconds;
+its start and end are measured sample by sample (usually to about 0.1 s). Two runs that touch, with no visible change
+from one sample to the next where they meet (an encoder stepping a slow fade), are one run. Frozen runs are the same
+measurement with still and flat taken together, so a freeze that moves between the two is one run; --fail-above
+applies to the longest frozen run.
 It also reports how much the mean brightness and the warmth (red minus blue) vary over the whole video.
 Brightness and warmth are frame averages, so content changes move them as much as lighting does.
 These are measurements, not a verdict on quality.
@@ -19,8 +20,8 @@ These are measurements, not a verdict on quality.
 Usage
   still_check.py [options] VIDEO
 
-Exit codes: 0 ran (and is within --fail-above, if given), 2 the longest frozen (still and/or flat) run exceeds --fail-above,
-1 tool error. A `warning:` line on stderr means ffmpeg reported decode errors and the numbers may cover only
+Exit codes: 0 ran (and is within --fail-above, if given), 3 the longest frozen (still and/or flat) run exceeds --fail-above,
+1 tool error. 2 is never used: python itself exits 2 when it cannot open the script. A `warning:` line on stderr means ffmpeg reported decode errors and the numbers may cover only
 part of the file. Needs: numpy and ffmpeg on PATH. Reads the video, writes nothing.
 """
 import argparse
@@ -31,6 +32,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 sys.dont_write_bytecode = True  # "writes nothing": no __pycache__ in the plugin folder
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -42,6 +44,9 @@ W, H = 108, 192  # analysis size (aspect does not matter: only differences are m
 GRID_X, GRID_Y = 6, 8
 CELL_MIN = 0.02  # share of a cell's pixels that must change for the cell to count
 FLAT_STD = 3.0   # a frame is flat when every colour channel's standard deviation is below this
+MIN_RUN = FPS    # a run is listed from this many samples (1.0 s)
+JOIN_SHARE = 4   # touching runs are joined only while the change where they meet stays below this times --still
+MAX_HOURS = 6    # longest video measured; a file whose timestamps claim more is stopped
 # common video containers only, so a list / playlist text file renamed to .mp4 is refused by ffmpeg itself
 FORMAT_WHITELIST = ("mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,flv,mpeg,ogg,asf,gif,apng,"
                     "m4v,h264,hevc,mpegvideo,ivf,nut,mxf,dv")
@@ -96,18 +101,36 @@ def frames(np, ffmpeg, video, timeout, notes):
 
     t_err = threading.Thread(target=drain, daemon=True)
     t_err.start()
-    timer = threading.Timer(timeout, on_timeout)
-    timer.start()
+    waiting_since, done = [time.monotonic()], threading.Event()
+
+    def watch():   # only the time spent waiting for ffmpeg counts, so a long healthy video is never cut off
+        while not done.wait(0.2):
+            since = waiting_since[0]
+            if since is not None and time.monotonic() - since > timeout:
+                on_timeout()
+                return
+
+    threading.Thread(target=watch, daemon=True).start()
     size, count = W * H * 3, 0
     try:
         while True:
+            waiting_since[0] = time.monotonic()
             chunk = proc.stdout.read(size)
+            waiting_since[0] = None
             if len(chunk) < size:
                 break
             count += 1
+            if count > MAX_HOURS * 3600 * FPS:
+                raise C.ToolError("the video is longer than %s hours (or its timestamps say so): cut it into parts"
+                                  % MAX_HOURS)
             yield np.frombuffer(chunk, np.uint8).reshape(H, W, 3)
+        waiting_since[0] = time.monotonic()   # the output ended: ffmpeg must now exit
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            on_timeout()
     finally:
-        timer.cancel()
+        done.set()
         try:
             proc.stdout.close()
         except OSError:
@@ -116,9 +139,11 @@ def frames(np, ffmpeg, video, timeout, notes):
             kill_tree(proc)
         proc.wait()
         t_err.join(timeout=5)
+        if not t_err.is_alive():
+            proc.stderr.close()
     msg = errbuf[0].decode("utf-8", "replace").strip() if errbuf else ""
     if timed_out:
-        raise C.ToolError("the measurement took longer than --timeout %s s and ffmpeg was stopped" % timeout)
+        raise C.ToolError("ffmpeg delivered no new frame for longer than --timeout %s s and was stopped" % timeout)
     if proc.returncode != 0:
         code = proc.returncode - (1 << 32) if proc.returncode >= (1 << 31) else proc.returncode  # Windows
         raise C.ToolError("ffmpeg failed (exit %s): %s" % (code, C.one_line(msg, 400) or "no message"))
@@ -141,7 +166,7 @@ def analyse(np, stream, pixel_delta, still, wide_area):
     prev = collections.deque(maxlen=LAGS[-1])
     secs = {}
     luma_all, warm_all = [], []
-    flats, quiet, held = [], [], []   # per sample: flat frame, still by all lags, same as the sample before
+    flats, quiet, held, shares = [], [], [], []   # per sample: flat, still by all lags, same as the one before, changed share
     n = 0
     for n, rgb in enumerate(stream, 1):
         f = rgb.astype(np.float32)
@@ -154,7 +179,7 @@ def analyse(np, stream, pixel_delta, still, wide_area):
         warm_all.append(float(f[..., 0].mean() - f[..., 2].mean()))
         masks = {k: np.abs(f - prev[-k]).max(axis=2) > pixel_delta for k in LAGS if k <= len(prev)}
         held.append(bool(masks) and float(masks[1].mean()) < still)
-        is_quiet = False
+        is_quiet, share = False, 1.0
         if len(prev) == LAGS[-1]:
             mask = np.logical_or.reduce(list(masks.values()))
             share = float(mask.mean())
@@ -163,6 +188,7 @@ def analyse(np, stream, pixel_delta, still, wide_area):
                 row["area"] = max(row["area"], grid_area(np, mask))
             is_quiet = share < still
         quiet.append(is_quiet)
+        shares.append(share)
         prev.append(f)
     if n <= LAGS[-1]:
         raise C.ToolError("the video is too short to measure motion (under %.1f s)" % ((LAGS[-1] + 1) / float(FPS)))
@@ -178,24 +204,23 @@ def analyse(np, stream, pixel_delta, still, wide_area):
             state = "flat" if r["flat"] else "still"
         rows.append({"t": sec, "end": round(min(sec + 1, duration), 1),
                      "changed": round(r["changed"], 4), "area": round(r["area"], 2), "state": state})
-    return rows, duration, luma_all, warm_all, runs_of(rows, quiet, held, flats)
+    return rows, duration, luma_all, warm_all, runs_of(quiet, held, flats, shares, JOIN_SHARE * still)
 
 
-def runs_of(rows, quiet, held, flats):
+def runs_of(quiet, held, flats, shares, join_below):
     """Runs [start, end] in seconds: one list for still samples, one for flat ones, one for both together (frozen).
 
     A sample is quiet when it matches all the earlier samples it is compared with, so a freeze is first seen 0.4 s
-    after it starts: the start is walked back over the samples that already matched their neighbour. Only a run
-    that covers a whole still or flat second is kept, so short holds inside moving seconds are not listed.
+    after it starts: the start is walked back over the samples that already matched their neighbour. A run that
+    touches the one before is joined to it when every sample where they meet matches its neighbour and little changed
+    against the older samples (a hard cut or a dissolve fails one of the two). Only runs of MIN_RUN samples or more
+    are listed, so shorter holds inside moving parts are not.
     """
     total = len(quiet)
-    # (first, last) measured sample of every second that is still or flat as a whole
-    anchors = [(max(r["t"] * FPS, LAGS[-1]), min((r["t"] + 1) * FPS, total) - 1)
-               for r in rows if r["state"] in ("still", "flat")]
 
     def walk(kinds):
         """(kind, [start, end]) of every listed run of quiet samples of one kind."""
-        i, last_end = 0, 0
+        i, listed_end, run = 0, 0, None   # run: [kind, first sample, end sample] still open for joining
         while i < total:
             if not quiet[i]:
                 i += 1
@@ -203,17 +228,29 @@ def runs_of(rows, quiet, held, flats):
             kind, j = kinds[i], i
             while j + 1 < total and quiet[j + 1] and kinds[j + 1] == kind:
                 j += 1
+            long_enough = run is not None and run[2] - run[1] >= MIN_RUN
+            floor = run[2] if long_enough else listed_end   # only a listed run blocks the walk-back, not a fragment
             start = i
-            while start > last_end and i - start < LAGS[-1] and held[start] and kinds[start - 1] == kind:
+            while start > floor and i - start < LAGS[-1] and held[start] and kinds[start - 1] == kind:
                 start -= 1
-            if any(i <= first and j >= last for first, last in anchors):
-                last_end = j + 1   # only a listed run blocks the next walk-back; a dropped fragment must not
-                yield kind, [round(start / float(FPS), 1), round((j + 1) / float(FPS), 1)]
+            if (run is not None and run[0] == kind and start <= run[2]
+                    and all(held[run[2]:i + 1]) and max(shares[run[2]:i] or [0]) < join_below):
+                run[2] = j + 1
+            else:
+                if long_enough:
+                    listed_end = run[2]
+                    yield run[0], run[1:]
+                run = [kind, start, j + 1]
             i = j + 1
+        if run is not None and run[2] - run[1] >= MIN_RUN:
+            yield run[0], run[1:]
 
-    found = {"still": [], "flat": [], "frozen": [run for _, run in walk([False] * total)]}
-    for flat, run in walk(flats):
-        found["flat" if flat else "still"].append(run)
+    def seconds(span):
+        return [round(span[0] / float(FPS), 1), round(span[1] / float(FPS), 1)]
+
+    found = {"still": [], "flat": [], "frozen": [seconds(span) for _, span in walk([False] * total)]}
+    for flat, span in walk(flats):
+        found["flat" if flat else "still"].append(seconds(span))
     return found
 
 
@@ -224,9 +261,9 @@ def build_parser():
     p.add_argument("--still", type=C.finite_float, default=0.005, help="changed share below which a second is still (default 0.005)")
     p.add_argument("--pixel-delta", type=C.finite_float, default=12.0, help="change (0-255) that counts for a pixel (default 12)")
     p.add_argument("--wide-area", type=C.finite_float, default=0.5, help="grid share from which a change is wide (default 0.5)")
-    p.add_argument("--fail-above", type=C.finite_float, default=None, help="exit 2 when the longest frozen (still and/or flat) run exceeds this many seconds")
+    p.add_argument("--fail-above", type=C.finite_float, default=None, help="exit 3 when the longest frozen (still and/or flat) run exceeds this many seconds")
     p.add_argument("--per-second", action="store_true", help="print one line per second")
-    p.add_argument("--timeout", type=C.finite_float, default=600.0, help="stop if the whole measurement takes longer (seconds, default 600)")
+    p.add_argument("--timeout", type=C.finite_float, default=600.0, help="stop if ffmpeg delivers no new frame for this long (seconds, default 600); long videos are not cut off")
     p.add_argument("--format", choices=("text", "json"), default="text")
     return p
 

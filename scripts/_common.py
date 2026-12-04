@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """Shared helpers for scene-director: exit codes, dependency checks, safe paths.
 
-Exit codes (the same in every tool): 0 clean, 2 the tool found a problem in the
+Exit codes: 0 clean, 3 the tool found a problem in the
 user's media (a still run above the limit), 1 the tool could not do its
 job (missing dependency, unreadable input, bad option or bad command line, would
-overwrite a file). `--help` exits 0. Usage errors exit 1, never 2, so a gate can
-never read a mistyped command as a finding.
+overwrite a file). `--help` exits 0. Usage errors exit 1. 2 is never used, because
+python exits 2 by itself when it cannot open the script, so a gate can never read
+a mistyped command or a wrong path as a finding.
 """
 import argparse
 import importlib
@@ -23,7 +24,7 @@ os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
 
 EXIT_OK = 0
 EXIT_ERROR = 1
-EXIT_FINDING = 2
+EXIT_FINDING = 3
 
 INSTALL_HINT = {
     "numpy": "python -m pip install numpy",
@@ -69,7 +70,7 @@ def fail(message, code=EXIT_ERROR):
 
 
 class KKParser(argparse.ArgumentParser):
-    """ArgumentParser whose usage errors exit 1 (argparse's 2 would collide with 'finding')."""
+    """ArgumentParser whose usage errors exit 1 (argparse would use 2)."""
 
     def error(self, message):
         fail("%s: %s (see --help)" % (self.prog, message))
@@ -103,12 +104,43 @@ def need_module(name):
                         % (name, type(exc).__name__, exc, hint))
 
 
+def os_home():
+    """The user's profile folder as the operating system records it, or None.
+
+    Not read from USERPROFILE / HOME: whoever sets those for a run could widen what is trusted below.
+    """
+    try:
+        if os.name != "nt":
+            import pwd
+            return pwd.getpwuid(os.getuid()).pw_dir or None
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32")
+        advapi32 = ctypes.WinDLL("advapi32")
+        userenv = ctypes.WinDLL("userenv")
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        userenv.GetUserProfileDirectoryW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        token = wintypes.HANDLE()
+        if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+            return None
+        try:
+            size = wintypes.DWORD(32768)
+            buf = ctypes.create_unicode_buffer(size.value)
+            return buf.value if userenv.GetUserProfileDirectoryW(token, buf, ctypes.byref(size)) else None
+        finally:
+            kernel32.CloseHandle(token)
+    except Exception:   # unknown: the caller keeps the strict rule
+        return None
+
+
 def _above_projects(here):
     """True for the home folder, any folder above it, and a drive or filesystem root: not a project folder."""
     if os.path.dirname(here) == here:
         return True
-    home = os.path.expanduser("~")
-    if not os.path.isabs(home):   # home unknown: keep the strict rule
+    home = os_home()
+    if not home or not os.path.isabs(home):   # home unknown: keep the strict rule
         return False
     home = os.path.normcase(os.path.realpath(home))
     return home == here or home.startswith(here.rstrip(os.sep) + os.sep)

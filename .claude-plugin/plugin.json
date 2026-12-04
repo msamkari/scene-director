@@ -1,6 +1,6 @@
 {
   "name": "scene-director",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Plan the direction of each scene in a short video (light, ambient motion, camera, one big moment) and measure the seconds of a rendered video where nothing moves. Needs python, numpy and ffmpeg.",
   "license": "MIT",
   "homepage": "https://github.com/msamkari/scene-director",

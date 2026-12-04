@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1
+- **Breaking (gates):** the finding exit code is 3, was 2. Python exits 2 by itself when it cannot open the script, so a wrong or split path read as a finding. 2 is now never the tool's own code. A gate that tests for 2 must test for 3.
+- **Change (gates):** a run is listed when it is measured at 1.0 s or longer. Before, it had to cover a whole calendar second, so a freeze of up to about 2.4 s could go unlisted depending on where it fell. `--fail-above` below about 2.4 can now fail on videos that passed, and short holds inside moving parts are now listed.
+- **Change (gates):** two runs that touch are joined when no sample there differs visibly from the one before it and little changed over 0.4 s, so a slow fade that an H.264 encoder steps is one run again (a 14 s freeze was read as 2.8 s and 10.3 s). `--fail-above` reads the joined length. A hard cut or a dissolve of a large area still separates runs; a very short, small and slow movement between two holds is joined.
+- Change: `--timeout` is now the longest wait for a new frame from ffmpeg, not a limit on the whole measurement, so long videos are no longer cut off; videos are measured up to 6 hours.
+- Fix: the folder trust rule reads the home folder from the operating system, not from `USERPROFILE` / `HOME`.
+- Skill: the freeze length is the run's end minus its start; the per-second table is not a measure of it (a live run on 0.1.0 reported about 4 s for a 5.0 s freeze).
+- CI: macOS added.
+
 ## 0.1.0
 - First release: scene-director skill and still_check.py.
 - Docs: brightness and warmth ranges are frame averages and do not isolate lighting.
